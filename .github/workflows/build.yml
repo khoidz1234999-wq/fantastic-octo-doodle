@@ -1,0 +1,371 @@
+name: Build Supersound APK (All-In-One)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Write all project files & build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/java/com/khoidz/supersoundvip app/src/main/res/values app/src/main/res/xml
+
+          cat <<'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "SupersoundXiaomiVipPro"
+          include(":app")
+          EOF
+
+          cat <<'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat <<'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat <<'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.khoidz.supersoundvip"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.khoidz.supersoundvip"
+                  minSdk = 28
+                  targetSdk = 35
+                  versionCode = 5
+                  versionName = "1.4.2-all-in-one"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+          }
+          EOF
+
+          cat <<'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application
+                  android:allowBackup="true"
+                  android:label="Supersound xiaomi vip pro"
+                  android:theme="@style/Theme.SupersoundVip.Glass">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".AudioEngineService" android:enabled="true" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+                  <service android:name=".SpeakerAccessibilityService" android:exported="false" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config" />
+                  </service>
+                  <receiver android:name=".BootReceiver" android:enabled="true" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                      </intent-filter>
+                  </receiver>
+              </application>
+          </manifest>
+          EOF
+
+          cat <<'EOF' > app/src/main/res/values/themes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.SupersoundVip.Glass" parent="Theme.Material3.Dark.NoActionBar">
+                  <item name="android:windowBackground">#070A12</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+                  <item name="colorPrimary">#7CE8FF</item>
+              </style>
+          </resources>
+          EOF
+
+          cat <<'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="false"
+              android:notificationTimeout="150" />
+          EOF
+
+          cat <<'EOF' > app/src/main/java/com/khoidz/supersoundvip/SupersoundVipAll.kt
+          package com.khoidz.supersoundvip
+
+          import android.accessibilityservice.AccessibilityService
+          import android.app.*
+          import android.content.*
+          import android.graphics.*
+          import android.graphics.drawable.GradientDrawable
+          import android.media.audiofx.*
+          import android.net.Uri
+          import android.os.*
+          import android.provider.Settings
+          import android.view.ViewGroup
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.*
+          import androidx.appcompat.app.AppCompatActivity
+          import com.google.android.material.switchmaterial.SwitchMaterial
+          import java.io.File
+          import kotlin.math.min
+
+          enum class AppMode { UNSELECTED, NON_ROOT, ROOT }
+
+          data class SpeakerPreset(
+              val id: String, val displayName: String, val groupTag: String, val note: String,
+              val safeBassStrength: Short, val safeLoudnessMb: Int, val bandGainsMb: List<Short>
+          )
+
+          object SpeakerCatalog {
+              val presets = mutableListOf(
+                  SpeakerPreset("iphone_stereo_glass", "iPhone Stereo Reference", "iPhone", "Vocal ro, tram gon, chong re", 340, 320, listOf(180, 220, 320, 360, 260)),
+                  SpeakerPreset("mi10s_harman_dxo", "Xiaomi Mi 10S Dual Harman", "Xiaomi Mi 10S", "Dam am, day tieng kieu Mi 10S", 520, 390, listOf(420, 340, 200, 260, 240)),
+                  SpeakerPreset("black_shark_sym", "Black Shark Symmetrical Gaming", "Black Shark", "Chi tiet game, it meo", 380, 360, listOf(220, 160, 280, 440, 340)),
+                  SpeakerPreset("rog_phone_stereo", "ASUS ROG Dual Front Stereo", "ROG Phone", "Mo rong chien truong", 410, 370, listOf(260, 210, 260, 380, 320)),
+                  SpeakerPreset("galaxy_akg_warm", "Galaxy AKG Tuned Warm", "Samsung", "Giam choi, de nghe", 360, 310, listOf(240, 250, 220, 240, 160)),
+                  SpeakerPreset("xperia_cinema_stage", "Sony Xperia Cinema Dynamic", "Sony", "Chi tiet phim anh", 300, 290, listOf(190, 230, 260, 310, 250)),
+                  SpeakerPreset("xiaomi_14_ultra_studio", "Xiaomi Flagship Acoustic Studio", "Xiaomi", "Am muot tu nhien", 440, 340, listOf(300, 260, 190, 240, 180)),
+                  SpeakerPreset("redmi_safe_guard", "Redmi Full Series Anti-Crack", "Redmi", "Chong re loa don", 180, 240, listOf(60, 200, 340, 260, 80)),
+                  SpeakerPreset("xiaomi_pad_quad", "Xiaomi Pad Quad Wide Stage", "Xiaomi Pad", "Rong deu 4 loa", 480, 380, listOf(360, 290, 200, 280, 300)),
+                  SpeakerPreset("xiaomi_mix_cinema", "Xiaomi MIX Fold Cinema", "Xiaomi MIX", "Rap hat dam am", 540, 400, listOf(430, 310, 160, 240, 260)),
+                  SpeakerPreset("night_care_zero_clip", "Night Care Zero-Clip", "Universal", "Em tai ban dem", 100, 160, listOf(20, 140, 240, 180, 40))
+              )
+          }
+
+          object RootDetector {
+              private val suPaths = listOf(
+                  "/system/bin/su", "/system/xbin/su", "/sbin/su", "/product/bin/su",
+                  "/apex/com.android.runtime/bin/su", "/data/local/bin/su", "/data/local/xbin/su", "/su/bin/su"
+              )
+              fun isDeviceRooted(): Boolean = suPaths.any { File(it).exists() } || runCatching {
+                  val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
+                  val out = p.inputStream.bufferedReader().use { it.readText() }
+                  p.waitFor()
+                  out.contains("uid=0")
+              }.getOrDefault(false)
+          }
+
+          object AntiCrackLimiter {
+              fun sanitize(p: SpeakerPreset) = p.copy(
+                  safeBassStrength = min(p.safeBassStrength.toInt(), 600).toShort(),
+                  safeLoudnessMb = min(p.safeLoudnessMb, 550),
+                  bandGainsMb = p.bandGainsMb.map { it.coerceIn((-450).toShort(), 600.toShort()) }
+              )
+          }
+
+          class AudioEngineService : Service() {
+              private var eq: Equalizer? = null
+              private var bb: BassBoost? = null
+              private var le: LoudnessEnhancer? = null
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  startForeground(303, buildNotif())
+                  val prefs = getSharedPreferences("supersound_vip_prefs", MODE_PRIVATE)
+                  val id = intent?.getStringExtra("preset_id") ?: prefs.getString("active_preset", "mi10s_harman_dxo")
+                  val preset = AntiCrackLimiter.sanitize(SpeakerCatalog.presets.find { it.id == id } ?: SpeakerCatalog.presets.first())
+                  releaseFx()
+                  runCatching {
+                      eq = Equalizer(0, 0).apply {
+                          enabled = true
+                          for (i in 0 until numberOfBands) {
+                              val g = preset.bandGainsMb.getOrElse(i) { 0 }
+                              setBandLevel(i.toShort(), g.coerceIn(bandLevelRange[0], bandLevelRange[1]).toShort())
+                          }
+                      }
+                      bb = BassBoost(0, 0).apply { enabled = preset.safeBassStrength > 0; setStrength(preset.safeBassStrength) }
+                      le = LoudnessEnhancer(0).apply { enabled = preset.safeLoudnessMb > 0; setTargetGain(preset.safeLoudnessMb) }
+                  }
+                  return START_STICKY
+              }
+              private fun releaseFx() { eq?.release(); bb?.release(); le?.release(); eq = null; bb = null; le = null }
+              private fun buildNotif(): Notification {
+                  val ch = "supersound_vip_channel"
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      getSystemService(NotificationManager::class.java).createNotificationChannel(
+                          NotificationChannel(ch, "Supersound VIP", NotificationManager.IMPORTANCE_LOW)
+                      )
+                  }
+                  return Notification.Builder(this, ch)
+                      .setContentTitle("Supersound xiaomi vip pro")
+                      .setContentText("Chong re & giu nen")
+                      .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off).build()
+              }
+              override fun onDestroy() { releaseFx(); super.onDestroy() }
+              override fun onBind(intent: Intent?): IBinder? = null
+          }
+
+          class SpeakerAccessibilityService : AccessibilityService() {
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                      val prefs = getSharedPreferences("supersound_vip_prefs", MODE_PRIVATE)
+                      startForegroundService(Intent(this, AudioEngineService::class.java)
+                          .putExtra("preset_id", prefs.getString("active_preset", "mi10s_harman_dxo"))
+                          .putExtra("mode", prefs.getString("app_mode", "NON_ROOT")))
+                  }
+              }
+              override fun onInterrupt() {}
+          }
+
+          class BootReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_QUICKBOOT_POWERON) {
+                      val prefs = context.getSharedPreferences("supersound_vip_prefs", MODE_PRIVATE)
+                      context.startForegroundService(Intent(context, AudioEngineService::class.java)
+                          .putExtra("preset_id", prefs.getString("active_preset", "mi10s_harman_dxo"))
+                          .putExtra("mode", prefs.getString("app_mode", "NON_ROOT")))
+                  }
+              }
+          }
+
+          class MainActivity : AppCompatActivity() {
+              private var currentMode = AppMode.UNSELECTED
+              private lateinit var renderWorkspace: (Boolean) -> Unit
+              private fun styleRoot(root: LinearLayout, glass: Boolean) {
+                  root.background = if (glass) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#070A12"), Color.parseColor("#111B33"), Color.parseColor("#1B122B")))
+                  else GradientDrawable().apply { setColor(Color.parseColor("#10131A")) }
+              }
+              private fun styleCard(card: LinearLayout, glass: Boolean, border: String = "#66FFFFFF") {
+                  card.background = if (glass) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#337CE8FF"), Color.parseColor("#1A1E2B46"), Color.parseColor("#29B59BFF"))).apply {
+                      cornerRadius = 64f; setStroke(3, Color.parseColor(border))
+                  } else GradientDrawable().apply { cornerRadius = 28f; setColor(Color.parseColor("#1A1F2B")); setStroke(2, Color.parseColor(border)) }
+                  if (Build.VERSION.SDK_INT >= 31) card.setRenderEffect(if (glass) RenderEffect.createBlurEffect(0.4f, 0.4f, Shader.TileMode.CLAMP) else null)
+              }
+              private fun makeButton(label: String, bgHex: String, glass: Boolean) = Button(this).apply {
+                  text = label; isAllCaps = false; setTextColor(Color.parseColor("#F7FAFF")); textSize = 15f
+                  background = GradientDrawable().apply { cornerRadius = if (glass) 999f else 20f; setColor(Color.parseColor(bgHex)); setStroke(2, Color.parseColor("#77FFFFFF")) }
+                  layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 18 }
+              }
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val prefs = getSharedPreferences("supersound_vip_prefs", MODE_PRIVATE)
+                  var glass = prefs.getBoolean("liquid_glass_enabled", true)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 68, 36, 56) }
+                  styleRoot(root, glass)
+                  val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  root.addView(container)
+
+                  fun renderGate(err: String? = null) {
+                      container.removeAllViews()
+                      val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(44, 44, 44, 44) }
+                      styleCard(card, glass, if (err != null) "#FF3B5C" else "#66FFFFFF")
+                      card.addView(TextView(this).apply { text = "Chon Root hoac Non-Root"; setTextColor(Color.WHITE); textSize = 22f })
+                      card.addView(SwitchMaterial(this).apply {
+                          text = "Bat giao dien Liquid Glass iOS"; isChecked = glass; setTextColor(Color.WHITE)
+                          setOnCheckedChangeListener { _, c -> glass = c; prefs.edit().putBoolean("liquid_glass_enabled", c).apply(); styleRoot(root, glass); renderGate(err) }
+                      })
+                      if (err != null) card.addView(TextView(this).apply { text = err; setTextColor(Color.parseColor("#FF3B5C")) })
+                      card.addView(makeButton("Vao giao dien ROOT", "#553B1D36", glass).apply {
+                          setOnClickListener {
+                              if (RootDetector.isDeviceRooted()) { currentMode = AppMode.ROOT; prefs.edit().putString("app_mode", "ROOT").apply(); renderWorkspace(true) }
+                              else renderGate("May ban khong root, vui long chon Non-Root.")
+                          }
+                      })
+                      card.addView(makeButton("Vao giao dien NON-ROOT", "#442B7CFF", glass).apply {
+                          setOnClickListener { currentMode = AppMode.NON_ROOT; prefs.edit().putString("app_mode", "NON_ROOT").apply(); renderWorkspace(false) }
+                      })
+                      card.addView(TextView(this).apply {
+                          text = "Canh bao Root: Can thiep sau co the gay bootloop/hong loa. May thuong nen chon Non-Root."
+                          setTextColor(Color.parseColor("#FF8A9B")); textSize = 12f; setPadding(0, 20, 0, 0)
+                      })
+                      container.addView(card)
+                  }
+
+                  renderWorkspace = { isRoot ->
+                      container.removeAllViews()
+                      val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 36, 40, 36) }
+                      styleCard(card, glass, if (isRoot) "#FF3B5C" else "#7CE8FF")
+                      val status = TextView(this).apply { text = if (isRoot) "ROOT Mode" else "NON-ROOT (Tro nang + Shizuku + Autostart)"; setTextColor(Color.WHITE) }
+                      card.addView(status)
+                      val spinner = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, SpeakerCatalog.presets.map { "[${it.groupTag}] ${it.displayName}" }) }
+                      card.addView(spinner)
+                      card.addView(makeButton("Ap dung loa & chong re", "#442B7CFF", glass).apply {
+                          setOnClickListener {
+                              val item = SpeakerCatalog.presets[spinner.selectedItemPosition]
+                              prefs.edit().putString("active_preset", item.id).apply()
+                              startForegroundService(Intent(this@MainActivity, AudioEngineService::class.java).putExtra("preset_id", item.id).putExtra("mode", if (isRoot) "ROOT" else "NON_ROOT"))
+                              status.text = "Dang bat: ${item.displayName}"
+                          }
+                      })
+                      card.addView(makeButton("Mo Tro nang", "#337CE8FF", glass).apply { setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
+                      card.addView(makeButton("Mo Autostart", "#33B59BFF", glass).apply {
+                          setOnClickListener {
+                              runCatching { startActivity(Intent("miui.intent.action.OP_AUTO_START")) }.onFailure {
+                                  startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") })
+                              }
+                          }
+                      })
+                      card.addView(makeButton("Doi lai Root / Non-Root", "#33FFFFFF", glass).apply { setOnClickListener { currentMode = AppMode.UNSELECTED; renderGate() } })
+                      container.addView(card)
+                  }
+
+                  renderGate()
+                  setContentView(ScrollView(this).apply {
+                      layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                      addView(root)
+                  })
+              }
+          }
+          EOF
+
+          gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SupersoundXiaomiVipPro-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
